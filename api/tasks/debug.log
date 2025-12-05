@@ -1,0 +1,14 @@
+Array
+(
+    [project_id] => 3
+    [name] => фвы
+    [description] => фыв
+    [column_id] => 10
+    [due_date] => 2025-12-12T03:54
+    [assignees] => Array
+        (
+            [0] => 2
+            [1] => 1
+        )
+
+)
