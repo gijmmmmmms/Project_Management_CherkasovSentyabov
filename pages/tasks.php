@@ -74,6 +74,7 @@ if ($filter === 'overdue') {
     <meta charset="UTF-8">
     <title>Мои задачи | TaskMaster</title>
     <link rel="stylesheet" href="../assets/css/style.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
     <style>
         .tasks-stats {
             display: grid;

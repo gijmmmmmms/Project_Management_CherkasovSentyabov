@@ -20,6 +20,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['create_project'])) {
             ['Готово', 4]
         ];
         
+        // Автоматически делаем пользователя создателем и участником
+        $stmt = $db->prepare("INSERT INTO ProjectMembers (project_id, user_id, role_id, joined_at) VALUES (?, ?, 1, NOW())");
+        $stmt->execute([$projectId, $_SESSION['user_id']]);
+
         foreach ($defaultColumns as $column) {
             $stmt = $db->prepare("INSERT INTO Columns (project_id, name, position, created_at) VALUES (?, ?, ?, NOW())");
             $stmt->execute([$projectId, $column[0], $column[1]]);
@@ -33,14 +37,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['create_project'])) {
 
 $stmt = $db->prepare("
     SELECT p.*, 
-           (SELECT COUNT(*) FROM Tasks t WHERE t.project_id = p.id) as task_count
+           (SELECT COUNT(*) FROM Tasks t WHERE t.project_id = p.id) as task_count,
+           p.created_by = ? as is_creator
     FROM Projects p
     LEFT JOIN ProjectMembers pm ON p.id = pm.project_id
     WHERE pm.user_id = ? OR p.created_by = ?
     GROUP BY p.id
     ORDER BY p.created_at DESC
 ");
-$stmt->execute([$_SESSION['user_id'], $_SESSION['user_id']]);
+$stmt->execute([$_SESSION['user_id'], $_SESSION['user_id'], $_SESSION['user_id']]);
 $projects = $stmt->fetchAll(PDO::FETCH_ASSOC);
 ?>
 
@@ -51,6 +56,7 @@ $projects = $stmt->fetchAll(PDO::FETCH_ASSOC);
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title><?= isset($_GET['action']) ? 'Создать проект' : 'Мои проекты' ?> | TaskMaster</title>
     <link rel="stylesheet" href="../assets/css/style.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
 </head>
 <body>
     <?php include '../includes/header.php'; ?>
@@ -93,6 +99,11 @@ $projects = $stmt->fetchAll(PDO::FETCH_ASSOC);
                             
                             <div class="project-actions">
                                 <a href="project-view.php?id=<?= $project['id'] ?>" class="btn btn-outline">Открыть</a>
+                                <?php if ($project['is_creator']): ?>
+                                    <a href="project-edit.php?id=<?= $project['id'] ?>" class="btn btn-outline">
+                                        <i class="fas fa-edit"></i> Редактировать
+                                    </a>
+                                <?php endif; ?>
                             </div>
                         </div>
                     <?php endforeach; ?>

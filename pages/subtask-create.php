@@ -98,6 +98,7 @@ $selectedAssignees = isset($_POST['assignees']) ? (array)$_POST['assignees'] : [
     <meta charset="UTF-8">
     <title>Добавить подзадачу | TaskMaster</title>
     <link rel="stylesheet" href="../assets/css/style.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
     <style>
         .assignees-container {
             border: 1px solid var(--border);

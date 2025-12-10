@@ -3,6 +3,9 @@ require_once '../includes/config.php';
 checkAuth();
 
 $projectId = $_GET['id'] ?? 0;
+$errors = [];
+$successMessage = '';
+$searchQuery = trim($_POST['search_email'] ?? '');
 
 $stmt = $db->prepare("SELECT * FROM Projects WHERE id = ?");
 $stmt->execute([$projectId]);
@@ -17,117 +20,107 @@ if (!$isCreator) {
     die('У вас нет прав для управления участниками проекта');
 }
 
-$stmt = $db->prepare("SELECT * FROM ProjectRoles ORDER BY id");
+$stmt = $db->prepare("SELECT id, display_name FROM ProjectRoles WHERE name != 'creator' ORDER BY id");
 $stmt->execute();
 $roles = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-if (empty($roles)) {
-    $roles = [
-        ['id' => 1, 'name' => 'developer'],
-        ['id' => 2, 'name' => 'designer'], 
-        ['id' => 3, 'name' => 'tester']
-    ];
-}
-
-$stmt = $db->prepare("
-    SELECT pm.*, u.first_name, u.last_name, u.email, pr.name as role_name
-    FROM ProjectMembers pm
-    LEFT JOIN Users u ON pm.user_id = u.id
-    LEFT JOIN ProjectRoles pr ON pm.role_id = pr.id
-    WHERE pm.project_id = ?
-    ORDER BY 
-        CASE WHEN u.id = ? THEN 0 ELSE 1 END,
-        pm.joined_at DESC
-");
-$stmt->execute([$projectId, $project['created_by']]);
-$members = $stmt->fetchAll(PDO::FETCH_ASSOC);
-
-$stmt = $db->prepare("
-    SELECT u.id, u.first_name, u.last_name, u.email 
-    FROM Users u 
-    WHERE u.id != ? 
-    AND u.id NOT IN (SELECT user_id FROM ProjectMembers WHERE project_id = ?)
-    ORDER BY u.first_name, u.last_name
-");
-$stmt->execute([$_SESSION['user_id'], $projectId]);
-$allUsers = $stmt->fetchAll(PDO::FETCH_ASSOC);
-
-$errors = [];
-
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    if (isset($_POST['add_member'])) {
-        $userId = $_POST['user_id'] ?? 0;
-        $roleId = $_POST['role_id'] ?? 0;
-        
-        if (!$userId || !$roleId) {
-            $errors[] = 'Выберите пользователя и роль';
-        } else {
+    if (isset($_POST['add_member_submit'])) {
+        $memberId = $_POST['user_id'] ?? 0;
+        $roleId = $_POST['role_id'] ?? 3; // По умолчанию 'Пользователь' (ID 3)
+
+        if ($memberId && $roleId) {
             try {
-                $stmt = $db->prepare("SELECT id FROM ProjectMembers WHERE project_id = ? AND user_id = ?");
-                $stmt->execute([$projectId, $userId]);
+                // Проверяем, не является ли уже участником
+                $stmt = $db->prepare("SELECT 1 FROM ProjectMembers WHERE project_id = ? AND user_id = ?");
+                $stmt->execute([$projectId, $memberId]);
+                
                 if ($stmt->fetch()) {
-                    $errors[] = 'Этот пользователь уже добавлен в проект';
+                    $errors[] = 'Пользователь уже является участником проекта.';
                 } else {
                     $stmt = $db->prepare("
-                        INSERT INTO ProjectMembers (project_id, user_id, role_id, joined_at) 
+                        INSERT INTO ProjectMembers (project_id, user_id, role_id, joined_at)
                         VALUES (?, ?, ?, NOW())
                     ");
-                    $stmt->execute([$projectId, $userId, $roleId]);
-                    header("Location: project-members.php?id=$projectId");
-                    exit;
+                    $stmt->execute([$projectId, $memberId, $roleId]);
+                    $successMessage = 'Участник успешно добавлен.';
                 }
             } catch (PDOException $e) {
                 $errors[] = 'Ошибка при добавлении участника: ' . $e->getMessage();
             }
+        } else {
+             $errors[] = 'Выберите пользователя и роль.';
         }
     }
-    
-    if (isset($_POST['remove_member'])) {
-        $memberId = $_POST['member_id'] ?? 0;
-        
-        if ($memberId) {
+
+    // B) Смена роли
+    if (isset($_POST['change_role']) && isset($_POST['member_id']) && isset($_POST['new_role_id'])) {
+        $memberId = $_POST['member_id'];
+        $newRoleId = $_POST['new_role_id'];
+
+        if ($memberId == $project['created_by']) {
+            $errors[] = 'Нельзя изменить роль Создателя проекта.';
+        } else {
             try {
-                $stmt = $db->prepare("SELECT user_id FROM ProjectMembers WHERE id = ?");
-                $stmt->execute([$memberId]);
-                $member = $stmt->fetch(PDO::FETCH_ASSOC);
-                
-                if ($member && $member['user_id'] == $project['created_by']) {
-                    $errors[] = 'Нельзя удалить создателя проекта';
-                } else {
-                    $stmt = $db->prepare("DELETE FROM ProjectMembers WHERE id = ? AND project_id = ?");
-                    $stmt->execute([$memberId, $projectId]);
-                    header("Location: project-members.php?id=$projectId");
-                    exit;
-                }
+                $stmt = $db->prepare("
+                    UPDATE ProjectMembers 
+                    SET role_id = ? 
+                    WHERE project_id = ? AND user_id = ?
+                ");
+                $stmt->execute([$newRoleId, $projectId, $memberId]);
+                $successMessage = 'Роль участника успешно изменена.';
+            } catch (PDOException $e) {
+                $errors[] = 'Ошибка при смене роли: ' . $e->getMessage();
+            }
+        }
+    }
+
+    if (isset($_POST['remove_member']) && isset($_POST['member_id'])) {
+        $memberId = $_POST['member_id'];
+        
+        if ($memberId == $project['created_by']) {
+             $errors[] = 'Нельзя удалить Создателя проекта.';
+        } else {
+            try {
+                $stmt = $db->prepare("DELETE FROM ProjectMembers WHERE project_id = ? AND user_id = ?");
+                $stmt->execute([$projectId, $memberId]);
+                $successMessage = 'Участник успешно удален.';
             } catch (PDOException $e) {
                 $errors[] = 'Ошибка при удалении участника: ' . $e->getMessage();
             }
         }
     }
-    
-    if (isset($_POST['change_role'])) {
-        $memberId = $_POST['member_id'] ?? 0;
-        $newRoleId = $_POST['new_role_id'] ?? 0;
-        
-        if ($memberId && $newRoleId) {
-            try {
-                $stmt = $db->prepare("SELECT user_id FROM ProjectMembers WHERE id = ?");
-                $stmt->execute([$memberId]);
-                $member = $stmt->fetch(PDO::FETCH_ASSOC);
-                
-                if ($member && $member['user_id'] == $project['created_by']) {
-                    $errors[] = 'Нельзя изменить роль создателя проекта';
-                } else {
-                    $stmt = $db->prepare("UPDATE ProjectMembers SET role_id = ? WHERE id = ? AND project_id = ?");
-                    $stmt->execute([$newRoleId, $memberId, $projectId]);
-                    header("Location: project-members.php?id=$projectId");
-                    exit;
-                }
-            } catch (PDOException $e) {
-                $errors[] = 'Ошибка при изменении роли: ' . $e->getMessage();
-            }
-        }
-    }
+}
+
+$stmt = $db->prepare("
+    SELECT 
+        pm.user_id as id, 
+        u.first_name, 
+        u.last_name, 
+        u.email, 
+        pr.id as role_id, 
+        pr.display_name as role_name
+    FROM ProjectMembers pm
+    JOIN Users u ON pm.user_id = u.id
+    JOIN ProjectRoles pr ON pm.role_id = pr.id
+    WHERE pm.project_id = ?
+    ORDER BY FIELD(pr.name, 'creator', 'admin', 'user'), u.last_name, u.first_name
+");
+$stmt->execute([$projectId]);
+$projectMembers = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+$foundUsers = [];
+if (!empty($searchQuery)) {
+    $searchTerm = "%$searchQuery%";
+    $stmt = $db->prepare("
+        SELECT id, first_name, last_name, email 
+        FROM Users 
+        WHERE (email LIKE ? OR first_name LIKE ? OR last_name LIKE ?)
+        AND id NOT IN (SELECT user_id FROM ProjectMembers WHERE project_id = ?)
+        LIMIT 10
+    ");
+    $stmt->execute([$searchTerm, $searchTerm, $searchTerm, $projectId]);
+    $foundUsers = $stmt->fetchAll(PDO::FETCH_ASSOC);
 }
 ?>
 
@@ -138,82 +131,56 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <title>Участники проекта | TaskMaster</title>
     <link rel="stylesheet" href="../assets/css/style.css">
     <style>
-        .role-badge {
-            padding: 4px 12px;
-            border-radius: 16px;
-            font-size: 0.75rem;
+        .members-grid {
+            display: grid;
+            gap: 1rem;
+        }
+        .member-card {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 1rem;
+            border: 1px solid var(--border);
+            border-radius: var(--radius-md);
+            background: var(--surface);
+        }
+        .member-info {
+            flex-grow: 1;
+        }
+        .member-info h4 {
+            margin: 0 0 0.25rem;
+        }
+        .member-info p {
+            margin: 0;
+            color: var(--text-secondary);
+            font-size: 0.875rem;
+        }
+        .member-role {
             font-weight: 500;
-            display: inline-block;
+            padding: 0 1rem;
         }
-        
-        .role-developer { 
-            background-color: rgba(0, 184, 148, 0.15); 
-            color: var(--success);
-            border: 1px solid rgba(0, 184, 148, 0.3);
-        }
-        .role-designer { 
-            background-color: rgba(67, 97, 238, 0.15); 
-            color: var(--primary);
-            border: 1px solid rgba(67, 97, 238, 0.3);
-        }
-        .role-tester { 
-            background-color: rgba(253, 203, 110, 0.15); 
-            color: var(--warning);
-            border: 1px solid rgba(253, 203, 110, 0.3);
-        }
-        .creator-badge {
-            background-color: rgba(255, 71, 87, 0.15);
-            color: var(--error);
-            border: 1px solid rgba(255, 71, 87, 0.3);
-        }
-        
         .member-actions {
             display: flex;
-            gap: 12px;
             align-items: center;
+            gap: 10px;
         }
-        
-        .role-select {
-            padding: 6px 12px;
+        .search-results {
+            margin-top: 1rem;
             border: 1px solid var(--border);
-            border-radius: 6px;
-            font-size: 0.875rem;
-            background: white;
+            border-radius: var(--radius-md);
         }
-        
-        .member-card {
+        .result-item {
+            padding: 0.75rem 1rem;
+            border-bottom: 1px solid var(--border);
             display: flex;
             justify-content: space-between;
             align-items: center;
-            padding: 1.25rem;
-            border: 1px solid var(--border);
-            border-radius: var(--radius-md);
-            background: var(--background);
-            transition: var(--transition-fast);
         }
-        
-        .member-card:hover {
-            box-shadow: var(--shadow-sm);
-            border-color: var(--primary-light);
+        .result-item:last-child {
+            border-bottom: none;
         }
-        
-        .member-info {
-            flex: 1;
-        }
-        
-        .member-name {
-            font-size: 1.125rem;
-            font-weight: 600;
-            margin: 0 0 0.5rem 0;
-            display: flex;
-            align-items: center;
-            gap: 12px;
-        }
-        
-        .member-meta {
-            color: var(--text-secondary);
-            font-size: 0.875rem;
-            margin: 0;
+        .result-info {
+            flex-grow: 1;
         }
     </style>
 </head>
@@ -224,9 +191,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <div class="page-header">
             <div>
                 <a href="project-view.php?id=<?= $projectId ?>" class="btn btn-text">← Назад к проекту</a>
-                <h1>Участники проекта: <?= htmlspecialchars($project['name']) ?></h1>
+                <h1>Управление участниками</h1>
+                <p>Проект: <?= htmlspecialchars($project['name']) ?></p>
             </div>
         </div>
+
+        <?php if (!empty($successMessage)): ?>
+            <div class="alert alert-success"><?= htmlspecialchars($successMessage) ?></div>
+        <?php endif; ?>
 
         <?php if (!empty($errors)): ?>
             <div class="alert alert-error">
@@ -236,79 +208,81 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             </div>
         <?php endif; ?>
 
-        <div class="project-form">
-            <h2>Добавить участника</h2>
-            <form method="POST" style="margin-bottom: 2rem;">
-                <div style="display: grid; grid-template-columns: 1fr 1fr auto; gap: 1rem; align-items: end;">
-                    <div class="form-group">
-                        <label>Пользователь</label>
-                        <select name="user_id" required class="form-control">
-                            <option value="">Выберите пользователя</option>
-                            <?php foreach ($allUsers as $user): ?>
-                                <option value="<?= $user['id'] ?>">
-                                    <?= htmlspecialchars($user['first_name'] . ' ' . $user['last_name'] . ' (' . $user['email'] . ')') ?>
-                                </option>
-                            <?php endforeach; ?>
-                        </select>
-                    </div>
-                    
-                    <div class="form-group">
-                        <label>Роль</label>
-                        <select name="role_id" required class="form-control">
-                            <option value="">Выберите роль</option>
-                            <?php foreach ($roles as $role): ?>
-                                <option value="<?= $role['id'] ?>">
-                                    <?= htmlspecialchars(getRoleDisplayName($role['name'])) ?>
-                                </option>
-                            <?php endforeach; ?>
-                        </select>
-                    </div>
-                    
-                    <div class="form-group">
-                        <button type="submit" name="add_member" class="btn btn-primary">Добавить</button>
-                    </div>
+        <!-- Блок добавления участника -->
+        <div class="project-form" style="margin-bottom: 2rem;">
+            <h2>Добавить нового участника</h2>
+            <form method="POST">
+                <div class="form-group">
+                    <label>Поиск по Email, Имени или Фамилии</label>
+                    <input type="text" name="search_email" value="<?= htmlspecialchars($searchQuery) ?>" 
+                           placeholder="Введите Email или ФИО пользователя" class="form-control" required>
                 </div>
+                <button type="submit" name="search_user" class="btn btn-secondary">Найти</button>
             </form>
+            
+            <?php if (!empty($searchQuery) && empty($foundUsers)): ?>
+                 <p class="alert alert-warning" style="margin-top: 1rem;">Пользователь "<?= htmlspecialchars($searchQuery) ?>" не найден или уже в проекте.</p>
+            <?php endif; ?>
 
-            <h2>Текущие участники (<?= count($members) ?>)</h2>
-            <?php if (!empty($members)): ?>
-                <div class="members-list" style="display: flex; flex-direction: column; gap: 1rem;">
-                    <?php foreach ($members as $member): 
-                        $isCreator = $member['user_id'] == $project['created_by'];
-                        $roleClass = 'role-' . $member['role_name'];
-                    ?>
+            <?php if (!empty($foundUsers)): ?>
+                <div class="search-results">
+                    <h3>Результаты поиска (<?= count($foundUsers) ?>)</h3>
+                    <?php foreach ($foundUsers as $user): ?>
+                        <div class="result-item">
+                            <div class="result-info">
+                                <h4><?= htmlspecialchars($user['first_name'] . ' ' . $user['last_name']) ?></h4>
+                                <p><?= htmlspecialchars($user['email']) ?></p>
+                            </div>
+                            <form method="POST" class="member-actions" style="margin: 0; padding: 0;">
+                                <input type="hidden" name="user_id" value="<?= $user['id'] ?>">
+                                <select name="role_id" class="form-control" required>
+                                    <?php foreach ($roles as $role): ?>
+                                        <option value="<?= $role['id'] ?>"><?= htmlspecialchars($role['display_name']) ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                                <button type="submit" name="add_member_submit" class="btn btn-primary btn-sm">
+                                    Добавить
+                                </button>
+                            </form>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+            <?php endif; ?>
+        </div>
+
+        <!-- Список участников -->
+        <div class="project-form">
+            <h2>Участники проекта (<?= count($projectMembers) ?>)</h2>
+            
+            <?php if (!empty($projectMembers)): ?>
+                <div class="members-grid">
+                    <?php foreach ($projectMembers as $member): ?>
                         <div class="member-card">
                             <div class="member-info">
-                                <div class="member-name">
-                                    <?= htmlspecialchars($member['first_name'] . ' ' . $member['last_name']) ?>
-                                    
-                                    <?php if ($isCreator): ?>
-                                        <span class="role-badge creator-badge">Создатель</span>
-                                    <?php else: ?>
-                                        <span class="role-badge <?= $roleClass ?>">
-                                            <?= htmlspecialchars(getRoleDisplayName($member['role_name'])) ?>
-                                        </span>
-                                    <?php endif; ?>
-                                </div>
-                                <p class="member-meta">
-                                    <?= htmlspecialchars($member['email']) ?> • 
-                                    В проекте с: <?= date('d.m.Y', strtotime($member['joined_at'])) ?>
-                                </p>
+                                <h4><?= htmlspecialchars($member['first_name'] . ' ' . $member['last_name']) ?></h4>
+                                <p><?= htmlspecialchars($member['email']) ?></p>
                             </div>
+
                             <div class="member-actions">
-                                <?php if (!$isCreator): ?>
-                                    <form method="POST" style="display: flex; gap: 8px; align-items: center;">
+                                <span class="member-role"><?= htmlspecialchars($member['role_name']) ?></span>
+                                
+                                <!-- Действия доступны всем, кроме Создателя проекта -->
+                                <?php if ($member['id'] != $project['created_by']): ?>
+                                    
+                                    <!-- Форма смены роли -->
+                                    <form method="POST" onchange="this.submit()">
                                         <input type="hidden" name="member_id" value="<?= $member['id'] ?>">
-                                        <select name="new_role_id" class="role-select" onchange="this.form.submit()">
+                                        <select name="new_role_id" class="form-control" style="width: 150px;">
                                             <?php foreach ($roles as $role): ?>
-                                                <option value="<?= $role['id'] ?>" <?= $member['role_name'] == $role['name'] ? 'selected' : '' ?>>
-                                                    <?= htmlspecialchars(getRoleDisplayName($role['name'])) ?>
+                                                <option value="<?= $role['id'] ?>" <?= $member['role_id'] == $role['id'] ? 'selected' : '' ?>>
+                                                    <?= htmlspecialchars($role['display_name']) ?>
                                                 </option>
                                             <?php endforeach; ?>
                                         </select>
                                         <input type="hidden" name="change_role" value="1">
                                     </form>
                                     
+                                    <!-- Форма удаления -->
                                     <form method="POST" style="display: inline;">
                                         <input type="hidden" name="member_id" value="<?= $member['id'] ?>">
                                         <button type="submit" name="remove_member" class="btn btn-text" style="color: var(--error);" 
@@ -330,14 +304,3 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <?php include '../includes/footer.php'; ?>
 </body>
 </html>
-
-<?php
-function getRoleDisplayName($roleName) {
-    $roleNames = [
-        'developer' => 'Разработчик',
-        'designer' => 'Дизайнер',
-        'tester' => 'Тестировщик'
-    ];
-    return $roleNames[$roleName] ?? $roleName;
-}
-?>

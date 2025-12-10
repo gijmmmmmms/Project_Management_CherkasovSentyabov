@@ -15,10 +15,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $lastName = trim($_POST['last_name'] ?? '');
         $middleName = trim($_POST['middle_name'] ?? '');
         $bio = trim($_POST['bio'] ?? '');
-        
+
         if (empty($firstName) || empty($lastName)) {
             $errors[] = 'Имя и фамилия обязательны для заполнения';
-        } else {
+        } 
+        elseif (!preg_match('/^[a-zA-Z]+$/', $firstName)) {
+            $errors[] = 'Имя должно содержать только латинские буквы (без цифр и пробелов)';
+        }
+        elseif (!preg_match('/^[a-zA-Z]+$/', $lastName)) {
+            $errors[] = 'Фамилия должна содержать только латинские буквы (без цифр и пробелов)';
+        }
+        elseif (!empty($middleName) && !preg_match('/^[a-zA-Z]+$/', $middleName)) {
+            $errors[] = 'Отчество должно содержать только латинские буквы';
+        }
+        else {
             try {
                 $stmt = $db->prepare("
                     UPDATE Users 
@@ -106,6 +116,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <meta charset="UTF-8">
     <title>Профиль | TaskMaster</title>
     <link rel="stylesheet" href="../assets/css/style.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
 </head>
 <body>
     <?php include '../includes/header.php'; ?>
@@ -135,17 +146,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 
                 <div class="form-group">
                     <label>Имя</label>
-                    <input type="text" name="first_name" value="<?= htmlspecialchars($user['first_name']) ?>" required class="form-control">
+                    <input type="text" name="first_name" value="<?= htmlspecialchars($user['first_name']) ?>" required class="form-control" pattern="[A-Za-z]+" title="Только латинские буквы">
                 </div>
                 
                 <div class="form-group">
                     <label>Фамилия</label>
-                    <input type="text" name="last_name" value="<?= htmlspecialchars($user['last_name']) ?>" required class="form-control">
+                    <input type="text" name="last_name" value="<?= htmlspecialchars($user['last_name']) ?>" required class="form-control" pattern="[A-Za-z]+" title="Только латинские буквы">
                 </div>
                 
                 <div class="form-group">
                     <label>Отчество</label>
-                    <input type="text" name="middle_name" value="<?= htmlspecialchars($user['middle_name'] ?? '') ?>" class="form-control">
+                    <input type="text" name="middle_name" value="<?= htmlspecialchars($user['middle_name'] ?? '') ?>" class="form-control" pattern="[A-Za-z]+" title="Только латинские буквы">
                 </div>
                 
                 <div class="form-group">

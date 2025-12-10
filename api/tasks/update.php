@@ -22,25 +22,28 @@ if (json_last_error() !== JSON_ERROR_NONE) {
 
 $task_id = $data['id'] ?? 0;
 $new_column_id = $data['column_id'] ?? 0;
+$current_user_id = $_SESSION['user_id'];
 
-if (!$task_id || !$new_column_id) {
-    echo json_encode(['success' => false, 'message' => 'Некорректные данные: id или column_id отсутствуют']);
+if (!$task_id || !$new_column_id || !$current_user_id) {
+    echo json_encode(['success' => false, 'message' => 'Некорректные данные: ID задачи, ID колонки или ID пользователя отсутствуют']);
     exit;
 }
 
 try {
+
     $stmt = $db->prepare("
-        SELECT t.* 
+        SELECT t.*, p.id as project_id, p.created_by as project_creator_id
         FROM Tasks t 
         LEFT JOIN Projects p ON t.project_id = p.id 
         LEFT JOIN ProjectMembers pm ON p.id = pm.project_id 
-        WHERE t.id = ? AND (t.created_by = ? OR pm.user_id = ? OR p.created_by = ?)
+        WHERE t.id = ? AND (p.created_by = ? OR pm.user_id = ?)
+        GROUP BY t.id
     ");
-    $stmt->execute([$task_id, $_SESSION['user_id'], $_SESSION['user_id'], $_SESSION['user_id']]);
+    $stmt->execute([$task_id, $current_user_id, $current_user_id]);
     $task = $stmt->fetch(PDO::FETCH_ASSOC);
     
     if (!$task) {
-        echo json_encode(['success' => false, 'message' => 'Задача не найдена или нет прав доступа']);
+        echo json_encode(['success' => false, 'message' => 'Задача не найдена или нет прав доступа для перемещения (только для создателей и участников проекта)']);
         exit;
     }
 
@@ -57,21 +60,17 @@ try {
     $stmt->execute([$new_column_id, $task_id]);
 
     if ($stmt->rowCount() === 0) {
-        echo json_encode(['success' => false, 'message' => 'Задача не найдена']);
+        echo json_encode(['success' => true, 'message' => 'Задача не изменена (возможно, уже находится в этой колонке)']);
         exit;
     }
 
     echo json_encode([
         'success' => true, 
         'message' => 'Задача успешно перемещена',
-        'task_id' => $task_id,
         'new_column_id' => $new_column_id
     ]);
-    
+
 } catch (PDOException $e) {
-    error_log('Ошибка при обновлении задачи: ' . $e->getMessage());
-    echo json_encode([
-        'success' => false, 
-        'message' => 'Ошибка при обновлении задачи: ' . $e->getMessage()
-    ]);
+    http_response_code(500);
+    echo json_encode(['success' => false, 'message' => 'Ошибка базы данных: ' . $e->getMessage()]);
 }
